@@ -67,6 +67,8 @@ class RepositoryAnalyzer:
         used_names_by_file: dict[str, set[str]] = {}
         raw_calls: list[tuple[str, str, int]] = []
         raw_refs: list[tuple[str, str, int]] = []
+        warnings: list[str] = []
+        python_bindings: dict[str, dict[str, str]] = {}
 
         for file_path in self._iter_python_files(root):
             relative_path = file_path.relative_to(root).as_posix()
@@ -74,12 +76,14 @@ class RepositoryAnalyzer:
             lines = source.splitlines()
             try:
                 tree = ast.parse(source)
-            except SyntaxError:
+            except SyntaxError as error:
+                warnings.append(f'{relative_path}:{error.lineno or 1}: Python syntax could not be parsed; this file was skipped.')
                 continue
 
             file_node_id = f"file:{relative_path}"
             file_imports = self._imports(tree)
             imports_by_file[relative_path] = file_imports
+            python_bindings[relative_path] = self._python_bindings(tree, relative_path)
             used_names_by_file[relative_path] = {
                 node.id for node in ast.walk(tree) if isinstance(node, ast.Name)
             }
@@ -141,7 +145,6 @@ class RepositoryAnalyzer:
                     functions.append(record)
 
         js_bindings: dict[str, list[dict]] = {}
-        warnings: list[str] = []
         for parsed in parse_javascript(root, IGNORE_DIRS) + parse_cfamily(root, IGNORE_DIRS):
             warnings.extend(parsed['warnings'])
             if parsed['warnings'] and parsed['language'] in {'javascript', 'typescript'}:
@@ -216,7 +219,7 @@ class RepositoryAnalyzer:
             elif Path(caller.file_path).suffix in SUFFIXES:
                 target_id = self._resolve_js_call(call_name, caller, functions, js_bindings)
             else:
-                target_id = self._resolve_call(call_name, caller_id, symbol_index, function_by_id)
+                target_id = self._resolve_call(call_name, caller_id, symbol_index, function_by_id, python_bindings)
             span = SourceSpan(file_path=caller.file_path, line_start=line, line_end=line)
             if target_id:
                 caller.calls.append(target_id)
@@ -237,7 +240,7 @@ class RepositoryAnalyzer:
             if Path(referrer_record.file_path).suffix in SUFFIXES:
                 target_id = self._resolve_js_call(ref_name, referrer_record, functions, js_bindings)
             else:
-                target_id = self._resolve_reference(ref_name, referrer_id, symbol_index, class_symbol_index, function_by_id)
+                target_id = self._resolve_reference(ref_name, referrer_id, symbol_index, class_symbol_index, function_by_id, python_bindings)
             if not target_id or target_id == referrer_id:
                 continue
             referrer = function_by_id[referrer_id]
@@ -325,6 +328,10 @@ class RepositoryAnalyzer:
         raw_calls: list[tuple[str, str, int]],
         raw_refs: list[tuple[str, str, int]],
     ) -> None:
+        # Overloads, property setters, and repeated definitions share a name.
+        # Keep every source definition without colliding in persistent symbol tables.
+        if record.id in nodes:
+            record.id += f':{record.line_start}'
         nodes[record.id] = GraphNode(
             id=record.id,
             type="method" if record.kind == "method" else "function",
@@ -364,6 +371,22 @@ class RepositoryAnalyzer:
                 for alias in node.names:
                     imports.append((f"{module}.{alias.name}".strip("."), node.lineno, alias.asname or alias.name))
         return imports
+
+    def _python_bindings(self, tree, file_path):
+        bindings = {}
+        package = file_path.removesuffix('.py').split('.') if '/' not in file_path else file_path.removesuffix('.py').split('/')
+        package = package[:-1]
+        for node in tree.body:
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    bindings[alias.asname or alias.name.split('.')[0]] = alias.name if alias.asname else alias.name.split('.')[0]
+            elif isinstance(node, ast.ImportFrom):
+                base = package[:len(package)-node.level+1] if node.level else []
+                module = '.'.join(base + ([node.module] if node.module else []))
+                for alias in node.names:
+                    if alias.name != '*':
+                        bindings[alias.asname or alias.name] = '.'.join(filter(None, [module, alias.name]))
+        return bindings
 
     def _function_record(
         self,
@@ -550,13 +573,30 @@ class RepositoryAnalyzer:
         caller_id: str,
         symbol_index: dict[str, list[str]],
         function_by_id: dict[str, FunctionRecord],
+        bindings=None,
     ) -> Optional[str]:
-        candidates = symbol_index.get(call_name) or symbol_index.get(call_name.split(".")[-1]) or []
-        if not candidates:
+        caller = function_by_id[caller_id]
+        root_name = call_name.split('.')[0]
+        if root_name in caller.parameters and root_name not in {'self', 'cls'}:
             return None
-        caller_file = function_by_id[caller_id].file_path
-        same_file = [candidate for candidate in candidates if function_by_id[candidate].file_path == caller_file]
-        return (same_file or candidates)[0]
+        qualified = call_name
+        if call_name.startswith(('self.', 'cls.')):
+            if '.' not in caller.qualified_name:
+                return None
+            qualified = caller.qualified_name.rsplit('.', 1)[0] + '.' + call_name.split('.', 1)[1]
+        local = [fn.id for fn in function_by_id.values() if fn.file_path == caller.file_path and fn.qualified_name == qualified]
+        if len(local) == 1:
+            return local[0]
+        imported = (bindings or {}).get(caller.file_path, {}).get(root_name)
+        if not imported:
+            return None
+        expanded = imported + call_name[len(root_name):]
+        candidates = []
+        for fn in function_by_id.values():
+            full_name = self._module_name(fn.file_path).removesuffix('.__init__') + '.' + fn.qualified_name
+            if full_name == expanded or full_name.endswith('.' + expanded):
+                candidates.append(fn.id)
+        return candidates[0] if len(candidates) == 1 else None
 
     def _resolve_reference(
         self,
@@ -565,17 +605,16 @@ class RepositoryAnalyzer:
         symbol_index: dict[str, list[str]],
         class_symbol_index: dict[str, list[str]],
         function_by_id: dict[str, FunctionRecord],
+        bindings=None,
     ) -> Optional[str]:
-        candidates = symbol_index.get(ref_name, []) + class_symbol_index.get(ref_name, [])
-        if not candidates:
+        resolved = self._resolve_call(ref_name, referrer_id, symbol_index, function_by_id, bindings)
+        if resolved:
+            return resolved
+        referrer = function_by_id[referrer_id]
+        if ref_name in referrer.parameters:
             return None
-        referrer_file = function_by_id[referrer_id].file_path
-        same_file = []
-        for candidate in candidates:
-            fn = function_by_id.get(candidate)
-            if fn and fn.file_path == referrer_file:
-                same_file.append(candidate)
-        return (same_file or candidates)[0]
+        candidates = [key for key in class_symbol_index.get(ref_name, []) if key.startswith('class:' + referrer.file_path + ':')]
+        return candidates[0] if len(candidates) == 1 else None
 
     def _quality_findings(
         self,

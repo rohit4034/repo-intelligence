@@ -100,3 +100,56 @@ def load_users(db):
     )
     assert review["touched_files"] == ["api.py"]
     assert review["evidence_gate"]["requires_file_path"] is True
+
+
+def test_python_calls_respect_class_and_import_scope(tmp_path):
+    (tmp_path/'app.py').write_text('''from helpers import load as imported_load
+class First:
+    def resolve(self):
+        return 1
+class Second:
+    def resolve(self):
+        return 2
+    def run(self):
+        return self.resolve()
+def main():
+    return imported_load()
+def dynamic(load):
+    return load()
+def external(client):
+    return client.resolve()
+''')
+    (tmp_path/'helpers.py').write_text('def load():\n    return 3\n')
+    (tmp_path/'unrelated.py').write_text('def resolve():\n    return 4\ndef load():\n    return 5\n')
+    artifact=RepositoryAnalyzer().analyze(tmp_path)
+    calls={(edge.source,edge.target) for edge in artifact.edges if edge.type=='CALLS'}
+    assert ('method:app.py:Second.run','method:app.py:Second.resolve') in calls
+    assert ('function:app.py:main','function:helpers.py:load') in calls
+    assert not any(source in {'function:app.py:dynamic','function:app.py:external'} for source,target in calls)
+
+
+def test_repeated_python_definitions_persist_without_symbol_id_collisions(tmp_path):
+    from repo_intelligence.storage import ArtifactStore
+    (tmp_path/'overloads.py').write_text('''from typing import overload
+@overload
+def parse(value: str) -> str: ...
+@overload
+def parse(value: int) -> int: ...
+def parse(value):
+    return value
+class Config:
+    @property
+    def value(self):
+        return self._value
+    @value.setter
+    def value(self, data):
+        self._value = data
+''')
+    artifact=RepositoryAnalyzer().analyze(tmp_path,'overloads')
+    assert len(artifact.functions) == 5
+    assert len({fn.id for fn in artifact.functions}) == 5
+    store=ArtifactStore()
+    store.save(artifact)
+    loaded=store.get('overloads')
+    assert len(loaded.functions) == 5
+    assert len({node.id for node in loaded.nodes}) == len(loaded.nodes)
