@@ -1,0 +1,26 @@
+http:
+  routers:
+    repo-intelligence-http:
+      rule: Host(`api.shiptek.space`)
+      entryPoints:
+        - web
+      middlewares:
+        - repo-intelligence-https
+      service: repo-intelligence-api
+    repo-intelligence-https:
+      rule: Host(`api.shiptek.space`)
+      entryPoints:
+        - websecure
+      service: repo-intelligence-api
+      tls:
+        certResolver: letsencrypt
+  middlewares:
+    repo-intelligence-https:
+      redirectScheme:
+        scheme: https
+        permanent: true
+  services:
+    repo-intelligence-api:
+      loadBalancer:
+        servers:
+          - url: http://172.18.0.1:8100

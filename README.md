@@ -1,3 +1,103 @@
+# Repository Intelligence Platform
+
+This codebase is now a runnable repository intelligence MVP:
+
+- `repo_intelligence.api`: FastAPI backend for ingestion, graph artifacts, quality findings, impact analysis, flows, docs, hotspots, and chat.
+- `repo_intelligence.analyzer`: deterministic Python/JavaScript/TypeScript AST analyzer that builds stable graph nodes/edges before AI is involved.
+- `migrations/sql/001_pgvector.sql`: Postgres pgvector initialization for embedding-backed retrieval.
+- `web/`: Vercel-ready Next.js operational workbench.
+
+## Accounts and roles
+
+The public landing page is `/`; Get started opens sign-in at `/app`.
+The app requires email/password sign-in. The first account created becomes
+administrator; later accounts become members. Passwords require at least 12
+characters and are stored using salted PBKDF2-SHA256. Sessions expire after seven
+days and use secure HttpOnly cookies. Auth attempts are limited per email.
+
+`EMAIL_VERIFICATION_ENABLED=false` allows direct signup and signs the user in
+immediately, without sending email. This is the current deployment setting.
+Set it to `true` to require a single-use verification link, valid for 30 minutes.
+Configure `RESEND_API_KEY` (or `resend_api_token`), `RESEND_FROM_EMAIL`, and
+`PUBLIC_APP_URL` before enabling. In verification mode, the first account to
+verify becomes admin. Existing direct-signup users must verify their email
+when the flag is enabled; their assigned roles are retained.
+
+| Role | Permissions |
+| --- | --- |
+| Admin | Import, analyze, view shared projects, and manage team roles |
+| Member | Import, analyze, and view shared projects |
+| Viewer | View existing shared projects |
+
+Admins change roles in Settings → Team access. The last administrator cannot be
+demoted. No browser access key is required. The backend service key remains in
+Vercel server-side configuration. HTTPS is required for session cookies, including
+local frontend authentication testing. Account data is stored in the existing
+database; preserve that database when deploying.
+
+## JavaScript and TypeScript analysis
+
+Install Node.js and the dedicated compiler package before starting the backend:
+
+```bash
+npm ci --prefix parsers/javascript --ignore-scripts
+```
+
+The trusted parser uses TypeScript 5.9.3 syntax trees for `.js`, `.jsx`, `.mjs`,
+`.cjs`, `.ts`, `.tsx`, `.mts`, and `.cts` files. Repository code is never imported
+or executed. Functions, arrow functions, callbacks, classes, methods, imports,
+source spans, and resolvable local/relative-import calls feed the shared graph.
+Python's dead-code heuristics are not applied to JavaScript. HTML/CSS/SQL are
+not yet parsed. Repositories with no analyzable source fail with an explanation
+instead of reporting a successful empty analysis. Partial parse errors are
+included in the artifact's `analysis_warnings` field.
+
+Set `JAVASCRIPT_PARSER_PATH` and `NODE_BINARY` for nonstandard installations.
+The Dockerfile installs Node.js and the pinned parser package automatically.
+
+Quick backend start:
+
+```bash
+python3 -m pip install -e '.[dev]'
+python3 -m uvicorn repo_intelligence.api:app --host 127.0.0.1 --port 8000
+```
+
+Import a public GitHub repository through the hosted app or API. The backend
+clones the default branch, analyzes Python, JavaScript, and TypeScript source without running repository
+code, saves graph artifacts, and removes the temporary checkout. Private
+repositories and GitHub sign-in are not supported yet. Git must be installed
+on the backend. Local filesystem ingestion remains available through the CLI.
+
+Create an ingestion job, the same path used by the Vercel app:
+
+```bash
+curl -X POST http://127.0.0.1:8000/jobs \
+  -H 'Content-Type: application/json' \
+  -d '{"repo_url":"https://github.com/owner/repository"}'
+```
+
+Quick analysis export:
+
+```bash
+repo-intel ingest /path/to/repo --json-out data/artifact.json --no-db
+```
+
+Run a queued worker:
+
+```bash
+repo-intel worker
+```
+
+Run the full local deployment stack:
+
+```bash
+docker compose up --build
+```
+
+See [DEPLOYMENT.md](DEPLOYMENT.md) for backend, pgvector, and Vercel setup.
+
+---
+
 Repository Intelligence Platform
 Architecture Document — Repository Ingestion Pipeline
 1. Overview
@@ -380,4 +480,3 @@ Mermaid diagrams
 text explanations
 
 code examples
-

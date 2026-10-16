@@ -1,0 +1,46 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    environment:
+      DATABASE_URL: postgresql+psycopg://repo_intelligence:repo_intelligence@postgres:5432/repo_intelligence
+      CORS_ORIGINS: http://localhost:3000
+      INGESTION_MODE: inline
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    command: ["repo-intel", "worker"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://repo_intelligence:repo_intelligence@postgres:5432/repo_intelligence
+      INGESTION_MODE: queued
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: repo_intelligence
+      POSTGRES_PASSWORD: repo_intelligence
+      POSTGRES_DB: repo_intelligence
+    ports:
+      - "5432:5432"
+    volumes:
+      - repo_intelligence_pgdata:/var/lib/postgresql/data
+      - ./migrations/sql:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U repo_intelligence -d repo_intelligence"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  repo_intelligence_pgdata:
