@@ -1,0 +1,6 @@
+{
+  "name": "repo-intelligence-javascript-parser",
+  "version": "0.1.0",
+  "private": true,
+  "dependencies": { "typescript": "5.9.3" }
+}
