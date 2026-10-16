@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "technologies": [
+    {"id":"fastapi","name":"FastAPI","category":"framework","packages":["fastapi"],"imports":["fastapi"]},
+    {"id":"django","name":"Django","category":"framework","packages":["django"],"imports":["django"]},
+    {"id":"flask","name":"Flask","category":"framework","packages":["flask"],"imports":["flask"]},
+    {"id":"react","name":"React","category":"framework","packages":["react"],"imports":["react"]},
+    {"id":"nextjs","name":"Next.js","category":"framework","packages":["next"],"imports":["next"]},
+    {"id":"vue","name":"Vue","category":"framework","packages":["vue"],"imports":["vue"]},
+    {"id":"express","name":"Express","category":"framework","packages":["express"],"imports":["express"]},
+    {"id":"svelte","name":"Svelte","category":"framework","packages":["svelte"],"imports":["svelte"]},
+    {"id":"litellm","name":"LiteLLM","category":"ai","packages":["litellm"],"imports":["litellm"]},
+    {"id":"google-genai","name":"Google Gen AI SDK","category":"ai","packages":["google-genai"],"imports":["google.genai"]},
+    {"id":"openai","name":"OpenAI SDK","category":"ai","packages":["openai"],"imports":["openai"]},
+    {"id":"anthropic","name":"Anthropic SDK","category":"ai","packages":["anthropic"],"imports":["anthropic"]},
+    {"id":"agno","name":"Agno","category":"ai","packages":["agno"],"imports":["agno"]},
+    {"id":"langgraph","name":"LangGraph","category":"ai","packages":["langgraph"],"imports":["langgraph"]},
+    {"id":"sqlalchemy","name":"SQLAlchemy","category":"data","packages":["sqlalchemy"],"imports":["sqlalchemy"]},
+    {"id":"psycopg","name":"PostgreSQL client","category":"data","packages":["psycopg","psycopg2","psycopg2-binary"],"imports":["psycopg","psycopg2"]},
+    {"id":"supabase","name":"Supabase client","category":"data","packages":["supabase","@supabase/supabase-js"],"imports":["supabase","@supabase/supabase-js"]},
+    {"id":"redis","name":"Redis client","category":"data","packages":["redis","ioredis"],"imports":["redis","ioredis"]},
+    {"id":"tree-sitter","name":"Tree-sitter","category":"tooling","packages":["tree-sitter","tree-sitter-python","tree-sitter-cpp","tree-sitter-c-sharp"],"imports":["tree_sitter","tree_sitter_python","tree_sitter_cpp","tree_sitter_c_sharp"]},
+    {"id":"pytest","name":"pytest","category":"testing","packages":["pytest"],"imports":["pytest"]},
+    {"id":"playwright","name":"Playwright","category":"testing","packages":["playwright","@playwright/test"],"imports":["playwright","@playwright/test"]},
+    {"id":"vitest","name":"Vitest","category":"testing","packages":["vitest"],"imports":["vitest"]},
+    {"id":"dotenv","name":"dotenv","category":"library","packages":["python-dotenv","dotenv"],"imports":["dotenv"]},
+    {"id":"tenacity","name":"Tenacity","category":"library","packages":["tenacity"],"imports":["tenacity"]},
+    {"id":"nodejs","name":"Node.js APIs","category":"runtime","packages":[],"imports":["node:"]}
+  ]
+}
