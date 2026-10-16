@@ -1,0 +1,15 @@
+[Unit]
+Description=Repository Intelligence verified SQLite backup
+
+[Service]
+Type=oneshot
+User=opc
+WorkingDirectory=/home/opc/projects/repo-intelligence
+EnvironmentFile=/etc/repo-intelligence/backend.env
+Environment=REPO_BACKUP_DIR=/home/opc/projects/.backups/repo-intelligence
+ExecStart=/usr/bin/python3 /home/opc/projects/repo-intelligence/scripts/backup.py
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/home/opc/projects/.backups/repo-intelligence

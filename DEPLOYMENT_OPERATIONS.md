@@ -193,3 +193,35 @@ Text inference now shares a bounded gateway (default four concurrent requests), 
 Conversations are scoped to the authenticated account and project. The API persists question/reply pairs with their evidence and provider details, supports paginated history, and uses up to 12 recent messages (8,000 characters) for follow-ups. Each reply retrieves current evidence; historical citations are not treated as current evidence. Request IDs prevent duplicate saved turns when clients retry. A per-conversation lease serializes turns; batches accept up to eight independent questions and start separate conversations. Deleting a project also removes its conversations, scoped inference cache and events.
 
 Project technology detection uses `tech_stack_catalog.json` in the Python package. Add detection rules there to extend the catalog; the interface groups results automatically. Each result retains source/manifest evidence and distinguishes declared ranges from observed imports and source languages. Versions are never inferred from imports. Dependency reports show captured manifests and lockfiles, distinguish absent lockfiles from legacy snapshots without recorded capture status, and prominently label import-only findings and unknown installed versions.
+
+## Readiness and recovery — 16 October 2026
+
+Source ingestion is marked successful after graph persistence; users can open the project while semantic search prepares. The worker claims queued jobs inside the database write lock. A failure marks that job failed and records a redacted operational event; it does not stop the queue loop. `worker --once` handles at most one job. Imports with no progress for `INGESTION_STALE_SECONDS` (default 30 minutes) become failed with an interrupted message. Retry creates a new attempt ID for the same project; old attempts cannot update it or persist a late artifact. The latest failed import can be retried from Saved projects. Connection-backed retries require the original connecting account. The default is long enough for the current parser and indexing operations; raise it when processing substantially larger repositories.
+
+Settings → Operational health is administrator-only. It reports database connectivity, job counts and 30 days of redacted request/import failures. Request failures have an incident ID; logs and the dashboard omit raw SQL errors, source contents, request bodies, and credentials. External uptime alert delivery still requires an alert destination. `/health` remains a lightweight liveness check, not proof that ingestion or providers are healthy.
+
+### Verified SQLite backups
+
+```bash
+repo-intel backup /private/backup-directory/snapshot.sqlite
+repo-intel verify-backup /private/backup-directory/snapshot.sqlite
+```
+
+Backup uses SQLite's online backup API and creates an owner-only file. Verification restores into a temporary database, runs integrity checks, and compares the logical schema/data hash and every table count. It never replaces the live database. The readiness snapshot lives outside the repository under `/home/opc/projects/.backups/repo-intelligence/`; do not publish it.
+
+`infra/systemd/repo-intelligence-backup.service` and its timer run `scripts/backup.py`, verify every backup and retain 14 days of generated backups. Schedule: daily at 03:00–03:05 Asia/Kolkata (21:30 UTC plus up to five minutes of jitter). The readiness snapshot is excluded from automatic pruning. Keep encryption keys and deployment environment in a separate secure backup; database restoration alone cannot decrypt provider/GitHub credentials.
+
+```bash
+sudo install -m 0644 infra/systemd/repo-intelligence-backup.service /etc/systemd/system/
+sudo install -m 0644 infra/systemd/repo-intelligence-backup.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now repo-intelligence-backup.timer
+sudo systemctl start repo-intelligence-backup.service
+sudo journalctl -u repo-intelligence-backup.service -n 10 --no-pager
+```
+
+These local copies protect against database corruption and accidental changes. They do not protect against losing this host. Off-host storage and an external alert destination remain deployment configuration work. PostgreSQL deployments must use `pg_dump` and verify a `pg_restore` into an isolated database; the SQLite command refuses PostgreSQL URLs.
+
+For an actual SQLite recovery, stop backend and worker, preserve the current database and any WAL/SHM sidecars in a separate directory, verify the chosen backup, then place the restored database at the configured `DATABASE_URL` path with the service user's ownership. Remove stale WAL/SHM files from that path only after the old files have been preserved. Restore the matching encryption keys, restart, and verify accounts, projects, reports and connections. Do not copy a database over a running process.
+
+See [GITHUB_SETUP.md](GITHUB_SETUP.md) for GitHub App registration and selected private-repository access, and [EVALUATION.md](EVALUATION.md) for pinned real-source checks and calibrated judge escalation.

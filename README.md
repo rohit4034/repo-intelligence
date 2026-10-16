@@ -64,9 +64,10 @@ python3 -m uvicorn repo_intelligence.api:app --host 127.0.0.1 --port 8000
 
 Import a public GitHub repository through the hosted app or API. The backend
 clones the default branch, analyzes Python, JavaScript, and TypeScript source without running repository
-code, saves graph artifacts, and removes the temporary checkout. Private
-repositories and GitHub sign-in are not supported yet. Git must be installed
-on the backend. Local filesystem ingestion remains available through the CLI.
+code, saves graph artifacts, and removes the temporary checkout. Private repositories
+require a configured GitHub App connection; see [GITHUB_SETUP.md](GITHUB_SETUP.md).
+GitHub sign-in is not available; connect GitHub after signing in with email.
+Git must be installed on the backend. Local filesystem ingestion remains available through the CLI.
 
 Create an ingestion job, the same path used by the Vercel app:
 
@@ -480,3 +481,9 @@ Mermaid diagrams
 text explanations
 
 code examples
+
+## Readiness and connected GitHub imports
+
+- [GitHub connection setup](GITHUB_SETUP.md): connect an existing account to a GitHub App and import selected private repositories with explicit workspace sharing.
+- [Evaluation](EVALUATION.md): pinned real repositories, graph/source/retrieval/persistence gates, and locally calibrated confidence-based judge escalation.
+- [Operational recovery](DEPLOYMENT_OPERATIONS.md#readiness-and-recovery--16-october-2026): verified SQLite backup/restore drills, import retries, and redacted failure monitoring.

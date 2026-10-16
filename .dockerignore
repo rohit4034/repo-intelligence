@@ -1,0 +1,16 @@
+.git
+.env
+.env.*
+!.env.example
+**/node_modules
+**/__pycache__
+**/*.pyc
+.venv
+venv
+.deploy
+**/.vercel
+web/.next
+*.db
+*.sqlite
+.pytest_cache
+.ruff_cache

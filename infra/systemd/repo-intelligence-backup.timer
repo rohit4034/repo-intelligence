@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily Repository Intelligence backup and restore drill
+
+[Timer]
+OnCalendar=*-*-* 21:30:00 UTC
+Persistent=true
+RandomizedDelaySec=300
+Unit=repo-intelligence-backup.service
+
+[Install]
+WantedBy=timers.target
