@@ -8,6 +8,7 @@ export type ProjectSummary = {
   status: string;
   updated_at: string;
   tech_stack?: TechStack;
+  analysis_warnings?: string[];
   stats: {
     files: number;
     functions: number;
@@ -88,7 +89,7 @@ async function request<T>(path: string, init?: RequestInit, timeoutMs = 115_000)
     if (!response.ok) {
       const body = await response.text();
       let message = body || response.statusText;
-      try { const parsed = JSON.parse(body); message = typeof parsed.detail === "string" ? parsed.detail : "Please check the form fields."; } catch {}
+      try { const parsed = JSON.parse(body); message = typeof parsed.detail === "string" ? parsed.detail : "Please check the form fields."; if (parsed.incident_id) message += ` Reference: ${parsed.incident_id}`; } catch {}
       throw new Error(message);
     }
     return await response.json() as T;
@@ -99,6 +100,9 @@ async function request<T>(path: string, init?: RequestInit, timeoutMs = 115_000)
 }
 
 export type Account = { id: string; email: string; role: "admin" | "member" | "viewer" };
+export type OperationsStatus = {database:string;ingestion_mode:string;jobs:{queued:number;running:number;succeeded:number;failed:number};events:{id:string;created_at:number;kind:string;reference:string;route:string;error_type:string}[];note:string};
+export type GitHubStatus = {configured:boolean;connected:boolean;login:string|null;install_url:string;shared_workspace:boolean};
+export type GitHubRepository = {id:string;full_name:string;url:string;private:boolean;description:string};
 
 export type RepoGraph = { nodes: {id:string;type:string;name:string;span?:{file_path:string;line_start:number;line_end:number}}[]; edges:{id:string;source:string;target:string;type:string;span?:{file_path:string;line_start:number;line_end:number}}[] };
 export type Dependency = {name:string;ecosystem:string;declared:string;resolved:string;latest:string;status:string;reason:string;action:string;source_url:string;manifest:string;used_by:string[];evidence_source?:string;import_names?:string[]};
@@ -120,6 +124,13 @@ export type HybridArchitecture = {
   cache_hit:boolean;coverage:{included:number;context:number;files:number};diagrams:{system:string;dataflow:string};
 };
 export const api = {
+  operationsStatus:()=>request<OperationsStatus>('/operations/status'),
+  githubStatus:()=>request<GitHubStatus>('/github/status'),
+  connectGitHub:()=>request<{authorization_url:string}>('/github/connect',{method:'POST'}),
+  completeGitHub:(code:string,state:string)=>request<{connected:boolean;login:string}>('/github/complete',{method:'POST',body:JSON.stringify({code,state})}),
+  githubRepositories:(page=1)=>request<{repositories:GitHubRepository[];next_page:number|null}>('/github/repositories?page='+page),
+  disconnectGitHub:()=>request('/github/connection',{method:'DELETE'}),
+  retryJob:(id:string)=>request<IngestionJob>(`/jobs/${id}/retry`,{method:'POST'}),
   conversations:(id:string)=>request<Conversation[]>(`/projects/${id}/conversations`),
   newConversation:(id:string)=>request<Conversation>(`/projects/${id}/conversations`,{method:'POST'}),
   conversation:(id:string,conversationId:string,before?:number)=>request<ConversationHistory>(`/projects/${id}/conversations/${conversationId}${before!==undefined?'?before='+before:''}`),
@@ -154,10 +165,10 @@ export const api = {
   projects: () => request<ProjectSummary[]>("/projects"),
   jobs: () => request<IngestionJob[]>("/jobs"),
   job: (jobId: string) => request<IngestionJob>(`/jobs/${jobId}`),
-  createJob: (repoUrl: string) =>
+  createJob: (repoUrl: string, githubConnection=false, shareWithWorkspace=false) =>
     request<IngestionJob>("/jobs", {
       method: "POST",
-      body: JSON.stringify({ repo_url: repoUrl })
+      body: JSON.stringify({ repo_url: repoUrl, github_connection:githubConnection, share_with_workspace:shareWithWorkspace })
     }),
   ingest: (repoUrl: string) =>
     request<{ project_id: string; name: string; stats: ProjectSummary["stats"] }>("/projects", {
