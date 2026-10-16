@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Any, Optional
 
 import uuid
@@ -156,9 +156,13 @@ def lock_writes(session):
 
 
 class ArtifactStore:
-    def save(self, artifact: IngestionArtifact) -> None:
+    def save(self, artifact: IngestionArtifact, job_id: Optional[str] = None) -> bool:
         with session_scope() as session:
             lock_writes(session)
+            if job_id:
+                job = session.get(JobRow, job_id)
+                if not job or job.status != 'running':
+                    return False
             row = session.get(ProjectRow, artifact.project_id)
             payload = artifact.model_dump(mode="json")
             if row:
@@ -254,6 +258,7 @@ class ArtifactStore:
                     )
                 )
             session.commit()
+            return True
 
     def list_projects(self) -> list[dict[str, Any]]:
         from .tech_stack import detect_tech_stack
@@ -270,6 +275,7 @@ class ArtifactStore:
                     "stats": self._stats(row.artifact),
                     "languages": sorted({file.get("language", "unknown") for file in row.artifact.get("files", [])}),
                     "tech_stack": detect_tech_stack(row.artifact),
+                    "analysis_warnings": row.artifact.get('analysis_warnings', []),
                 }
                 for row in rows
             ]
@@ -300,7 +306,7 @@ class ArtifactStore:
 
 
 class JobStore:
-    def create(self, repo_path: str, project_id: Optional[str] = None) -> dict[str, Any]:
+    def create(self, repo_path: str, project_id: Optional[str] = None, github_user_id: Optional[str] = None) -> dict[str, Any]:
         project_id = project_id or uuid.uuid4().hex[:16]
         job_id = uuid.uuid4().hex
         with session_scope() as session:
@@ -315,6 +321,9 @@ class JobStore:
                 result={},
             )
             session.add(row)
+            if github_user_id:
+                from .github_connection import GitHubJobRow
+                session.add(GitHubJobRow(job_id=job_id, user_id=github_user_id))
             session.commit()
             return self._job_payload(row)
 
@@ -329,14 +338,58 @@ class JobStore:
             return [self._job_payload(row) for row in rows]
 
     def claim_next(self) -> Optional[dict[str, Any]]:
+        return self.claim()
+
+    def claim(self, job_id: Optional[str] = None) -> Optional[dict[str, Any]]:
         with session_scope() as session:
-            row = session.query(JobRow).filter(JobRow.status == "queued").order_by(JobRow.created_at.asc()).first()
+            lock_writes(session)
+            query = session.query(JobRow).filter(JobRow.status == "queued")
+            if job_id:
+                query = query.filter(JobRow.id == job_id)
+            row = query.order_by(JobRow.created_at.asc()).first()
             if not row:
                 return None
             row.status = "running"
             row.progress = 10
             row.message = "Analyzing repository"
             row.updated_at = datetime.now(timezone.utc)
+            session.commit()
+            return self._job_payload(row)
+
+    def recover_interrupted(self) -> int:
+        """Fail expired leases; retries are explicit so stale workers cannot race new attempts."""
+        cutoff = datetime.now(timezone.utc) - timedelta(seconds=get_settings().ingestion_stale_seconds)
+        with session_scope() as session:
+            lock_writes(session)
+            rows = session.query(JobRow).filter(JobRow.status == 'running', JobRow.updated_at < cutoff).all()
+            for row in rows:
+                row.status, row.progress = 'failed', 100
+                row.message = 'Import interrupted'
+                row.error = 'This import stopped reporting progress. Retry the import.'
+                row.updated_at = datetime.now(timezone.utc)
+            session.commit()
+            return len(rows)
+
+    def retry(self, job_id: str) -> dict[str, Any]:
+        # A new ID fences old workers from updating the new attempt.
+        from .github_connection import GitHubJobRow
+        with session_scope() as session:
+            lock_writes(session)
+            old = session.get(JobRow, job_id)
+            if old is None:
+                raise KeyError(job_id)
+            if old.status != 'failed':
+                raise ValueError('Only failed imports can be retried.')
+            newer = session.query(JobRow).filter(JobRow.project_id == old.project_id,
+                JobRow.id != old.id, JobRow.created_at > old.created_at).first()
+            if newer:
+                raise ValueError('A newer import exists for this project. Open that import instead.')
+            row = JobRow(id=uuid.uuid4().hex, project_id=old.project_id, repo_path=old.repo_path,
+                         status='queued', message='Queued for retry', progress=0, result={})
+            session.add(row)
+            connection = session.get(GitHubJobRow, job_id)
+            if connection:
+                session.add(GitHubJobRow(job_id=row.id, user_id=connection.user_id))
             session.commit()
             return self._job_payload(row)
 
@@ -353,6 +406,8 @@ class JobStore:
         with session_scope() as session:
             row = session.get(JobRow, job_id)
             if not row:
+                return
+            if row.status != 'running':
                 return
             for key, value in values.items():
                 setattr(row, key, value)

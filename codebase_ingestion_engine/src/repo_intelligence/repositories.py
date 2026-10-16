@@ -18,7 +18,7 @@ def github_url(value: str) -> str:
     value = value.strip()
     parsed = urlsplit(value)
     if parsed.scheme != "https" or parsed.netloc.lower() != "github.com" or parsed.query or parsed.fragment:
-        raise ValueError("Enter a public repository URL: https://github.com/owner/repository")
+        raise ValueError("Enter a GitHub repository URL: https://github.com/owner/repository")
     parts = parsed.path.rstrip("/").split("/")
     if len(parts) != 3:
         raise ValueError("Use the repository URL, without /tree, /blob, or other paths")
@@ -29,7 +29,7 @@ def github_url(value: str) -> str:
     return f"https://github.com/{owner}/{repo}"
 
 
-def analyze_repository(source: str, project_id: Optional[str] = None) -> IngestionArtifact:
+def analyze_repository(source: str, project_id: Optional[str] = None, access_token: Optional[str] = None) -> IngestionArtifact:
     # Local source support remains for CLI jobs created before GitHub import.
     if not source.startswith("https://"):
         return RepositoryAnalyzer().analyze(source, project_id)
@@ -40,6 +40,11 @@ def analyze_repository(source: str, project_id: Optional[str] = None) -> Ingesti
         # Isolate git from host credentials, config, hooks and interactive prompts.
         env = {key: os.environ[key] for key in ("PATH", "LANG", "SSL_CERT_FILE", "SSL_CERT_DIR") if key in os.environ}
         env.update(HOME=directory, XDG_CONFIG_HOME=directory, GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0")
+        if access_token:
+            askpass = Path(directory) / 'askpass'
+            askpass.write_text('#!/bin/sh\ncase "$1" in\n*Username*) printf "%s\\n" "x-access-token" ;;\n*) printf "%s\\n" "$REPO_GITHUB_TOKEN" ;;\nesac\n')
+            askpass.chmod(0o700)
+            env.update(GIT_ASKPASS=str(askpass), REPO_GITHUB_TOKEN=access_token)
         try:
             subprocess.run(
                 ["git", "-c", "credential.helper=", "-c", "core.hooksPath=/dev/null",
@@ -50,7 +55,7 @@ def analyze_repository(source: str, project_id: Optional[str] = None) -> Ingesti
         except subprocess.TimeoutExpired:
             raise ValueError("GitHub clone timed out. Try a smaller repository.") from None
         except subprocess.CalledProcessError:
-            raise ValueError("Could not clone this public GitHub repository. Check the URL and repository visibility.") from None
+            raise ValueError("Could not clone this GitHub repository. Check the URL, connection, and repository permissions.") from None
         artifact = RepositoryAnalyzer().analyze(root, project_id)
         artifact.repo_path = url
         return artifact

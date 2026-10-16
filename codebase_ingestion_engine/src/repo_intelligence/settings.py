@@ -32,6 +32,11 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:3000"
     ingestion_mode: str = "inline"
     worker_poll_seconds: float = 2.0
+    ingestion_stale_seconds: int = Field(default=1800, ge=300)
+    github_client_id: str = ""
+    github_client_secret: str = Field(default="", repr=False)
+    github_install_url: str = ""
+    github_credentials_key: str = Field(default="", repr=False)
     backend_api_key: str = ""
     email_verification_enabled: bool = False
     resend_api_key: str = Field(default="", validation_alias=AliasChoices("RESEND_API_KEY", "resend_api_token"))

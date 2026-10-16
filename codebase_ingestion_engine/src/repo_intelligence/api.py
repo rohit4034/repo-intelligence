@@ -24,6 +24,7 @@ from .storage import ArtifactStore, JobStore, init_db
 from .worker import process_job
 from .repositories import analyze_repository, github_url
 from .auth import router as auth_router, current_user
+from .github_connection import router as github_router, repository_access, GitHubJobRow
 from .retrieval import SearchRequest, retrieve, answer, index_project, index_status, SearchVectorRow, SearchIndexRow, AITraceRow
 from . import storage as db
 from .reports import ReportRequest, ReportRow, generate_report
@@ -38,6 +39,8 @@ from .conversations import (ConversationRow, ChatMessageRow, create_conversation
 class IngestRequest(BaseModel):
     repo_url: str
     project_id: Optional[str] = None
+    github_connection: bool = False
+    share_with_workspace: bool = False
 
     @field_validator("repo_url")
     @classmethod
@@ -97,6 +100,28 @@ class ApiKeyMiddleware(BaseHTTPMiddleware):
 
 app.add_middleware(ApiKeyMiddleware)
 app.include_router(auth_router)
+app.include_router(github_router)
+
+
+@app.middleware('http')
+async def monitor_requests(request: Request, call_next):
+    from .operations import record_event
+    import logging
+    import uuid
+    incident = uuid.uuid4().hex
+    try:
+        response = await call_next(request)
+    except Exception as error:
+        logging.getLogger(__name__).error('request_failed incident=%s error_type=%s', incident, type(error).__name__)
+        route = request.scope.get('route')
+        record_event('request_failed', incident, getattr(route, 'path', 'unmatched'), type(error).__name__)
+        response = JSONResponse({'detail': 'The request failed. Try again or contact an administrator.', 'incident_id': incident}, status_code=500)
+    else:
+        if response.status_code >= 500:
+            route = request.scope.get('route')
+            record_event('request_failed', incident, getattr(route, 'path', 'unmatched'), 'HTTP' + str(response.status_code))
+    response.headers['x-request-id'] = incident
+    return response
 
 app.add_middleware(
     CORSMiddleware,
@@ -119,9 +144,10 @@ def health() -> dict[str, str]:
 
 
 @app.post("/projects")
-def ingest_project(request: IngestRequest, background_tasks: BackgroundTasks) -> dict:
+def ingest_project(request: IngestRequest, background_tasks: BackgroundTasks, http_request: Request) -> dict:
+    token = _import_connection(request, http_request)
     try:
-        artifact = analyze_repository(request.repo_url, request.project_id)
+        artifact = analyze_repository(request.repo_url, request.project_id, **({'access_token': token} if token else {}))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     store.save(artifact)
@@ -140,8 +166,10 @@ def ingest_project(request: IngestRequest, background_tasks: BackgroundTasks) ->
 
 
 @app.post("/jobs")
-def create_job(request: IngestRequest, background_tasks: BackgroundTasks) -> dict:
-    job = jobs.create(request.repo_url, request.project_id)
+def create_job(request: IngestRequest, background_tasks: BackgroundTasks, http_request: Request) -> dict:
+    _import_connection(request, http_request)
+    user_id = current_user(http_request)['id'] if request.github_connection else None
+    job = jobs.create(request.repo_url, request.project_id, github_user_id=user_id)
     if settings.ingestion_mode == "inline":
         background_tasks.add_task(process_job, job["id"])
     return job
@@ -149,15 +177,55 @@ def create_job(request: IngestRequest, background_tasks: BackgroundTasks) -> dic
 
 @app.get("/jobs")
 def list_jobs() -> list[dict]:
+    jobs.recover_interrupted()
     return jobs.list()
 
 
 @app.get("/jobs/{job_id}")
 def get_job(job_id: str) -> dict:
+    jobs.recover_interrupted()
     job = jobs.get(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
     return job
+
+
+def _import_connection(change: IngestRequest, request: Request):
+    if not change.github_connection:
+        return None
+    if not change.share_with_workspace:
+        raise HTTPException(422, 'Confirm that this repository may be shared with all workspace members.')
+    from .github_connection import connection_token
+    user_id = current_user(request)['id']
+    repository_access(change.repo_url, user_id)
+    return connection_token(user_id)
+
+
+@app.post('/jobs/{job_id}/retry')
+def retry_job(job_id: str, request: Request, background_tasks: BackgroundTasks):
+    user = current_user(request)
+    with db.session_scope() as session:
+        credential = session.get(GitHubJobRow, job_id)
+        if credential and credential.user_id != user['id']:
+            raise HTTPException(403, 'Only the account that connected GitHub can retry this import.')
+    jobs.recover_interrupted()
+    try:
+        job = jobs.retry(job_id)
+    except KeyError:
+        raise HTTPException(404, 'Job not found') from None
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from None
+    if settings.ingestion_mode == 'inline':
+        background_tasks.add_task(process_job, job['id'])
+    return job
+
+
+@app.get('/operations/status')
+def operations_status(request: Request):
+    if current_user(request)['role'] != 'admin':
+        raise HTTPException(403, 'Administrator access required.')
+    from .operations import status
+    return status()
 
 
 @app.get("/projects")
@@ -382,6 +450,8 @@ async def configuration_error(request, exc):
 @app.exception_handler(RequestValidationError)
 async def validation_error(request, exc):
     # Never echo a rejected provider credential in validation responses.
+    if request.url.path.startswith('/github/'):
+        return JSONResponse({'detail': 'Please restart GitHub authorization from Settings.'}, status_code=422)
     if request.url.path.startswith('/ai/'):
         return JSONResponse({'detail': 'Please check the provider, model, and required fields.'}, status_code=422)
     from fastapi.exception_handlers import request_validation_exception_handler
