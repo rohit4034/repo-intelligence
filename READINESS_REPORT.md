@@ -1,6 +1,6 @@
 # Readiness verification — 16 October 2026
 
-Backend changes are deployed to the existing host. The frontend production build passed, but Vercel returned `Not authorized`; new frontend controls are tested locally and are not verified in production. The GitHub App still needs registration and backend credentials before live authorization can be exercised.
+Backend changes are deployed to the existing host, and the frontend was published to the existing Vercel project after normal CLI reauthentication. GitHub connection is implemented but intentionally left unconfigured at the user’s request; live private-repository authorization is deferred.
 
 ## Real hosted workflows
 
@@ -26,7 +26,7 @@ The evaluation design follows the calibration-and-escalation procedure in [JEV-a
 
 ## Automated verification
 
-118 backend tests passed. The frontend production build and type checks passed. Desktop/mobile browser checks passed for the new controls. GitHub Actions now runs backend tests, pinned repository evaluation, and the frontend build on pushes and pull requests.
+118 backend tests passed. The frontend production build and type checks passed. Desktop/mobile browser checks passed for the new controls, both locally and against the hosted app. After dependency updates, architecture generation, saved viewer access, source inspection, graph filtering and Mermaid export passed browser regression checks. GitHub Actions now runs backend tests, pinned repository evaluation, and the frontend build on pushes and pull requests.
 
 ## Recovery and monitoring
 
@@ -38,8 +38,12 @@ The evaluation design follows the calibration-and-escalation procedure in [JEV-a
 
 ## GitHub connection validation
 
-Local backend tests cover PKCE/state replay and account/session isolation, encrypted storage, refresh-token rotation, disconnect, private-repository sharing consent, account-scoped retries, and clone credential isolation. Desktop and mobile browser checks at 1440px and 390px cover repository selection, consent, failed-import retry controls, settings, and overflow. Live GitHub authorization remains unverified until [GitHub App setup](GITHUB_SETUP.md) is completed.
+Local backend tests cover PKCE/state replay and account/session isolation, encrypted storage, refresh-token rotation, disconnect, private-repository sharing consent, account-scoped retries, and clone credential isolation. Desktop and mobile browser checks at 1440px and 390px cover repository selection, consent, failed-import retry controls, settings, and overflow. Live GitHub authorization is intentionally deferred; public imports remain available. [GitHub App setup](GITHUB_SETUP.md) is retained for a future activation.
+
+## Dependency audit
+
+The deployment surfaced existing npm advisories. Compatible dependency updates, a targeted PostCSS override, and removal of the unused Mermaid browser package remove the runtime audit findings. Graphs use React Flow; Mermaid text export does not require that package. The remaining high entries belong to the development-only ESLint / fast-glob / micromatch / braces chain; the [braces advisory](https://github.com/advisories/GHSA-vfj7-8cjw-p6xm) lists no patched version. The production runtime audit is clean; this is not a claim that the entire development dependency tree is vulnerability-free.
 
 ## Deployment limits
 
-Backend service and backup timer are active. Frontend build and local browser checks passed. Vercel rejected deployment as unauthorized; normal reauthentication is required before publishing the new controls. An automatic approval review rejected inspection of the local Vercel authentication file; that file was not inspected.
+Backend service and backup timer are active. Frontend build and local browser checks passed, and Vercel production deployment succeeded after normal reauthentication. GitHub activation is deferred. Off-host backup storage, external alert destinations and human-labeled judge calibration remain separate operational configuration work.
