@@ -1,0 +1,114 @@
+{
+  "version": "repository-readiness-v1",
+  "repositories": [
+    {
+      "name": "click",
+      "url": "https://github.com/pallets/click",
+      "commit": "2247b35ea1c47c727d7a06e51fa280e12a863ff6",
+      "symbols": [
+        {
+          "file": "src/click/parser.py",
+          "name": "_unpack_args"
+        }
+      ],
+      "calls": [
+        {
+          "file": "src/click/core.py",
+          "caller": "Parameter.value_from_envvar",
+          "callee": "Parameter.resolve_envvar_value"
+        },
+        {
+          "file": "src/click/core.py",
+          "caller": "Option.value_from_envvar",
+          "callee": "Option.resolve_envvar_value"
+        }
+      ],
+      "queries": [
+        {
+          "id": "click-unpack",
+          "question": "How does _unpack_args consume arguments and represent missing values?",
+          "expected_file": "src/click/parser.py",
+          "expected_symbol": "_unpack_args"
+        }
+      ]
+    },
+    {
+      "name": "p-limit",
+      "url": "https://github.com/sindresorhus/p-limit",
+      "commit": "a8a6fbec4e0e866d6d779b10889bb4f5567e70eb",
+      "symbols": [
+        {
+          "file": "index.js",
+          "name": "pLimit"
+        },
+        {
+          "file": "index.js",
+          "name": "validateConcurrency"
+        },
+        {
+          "file": "index.js",
+          "name": "limitFunction"
+        }
+      ],
+      "calls": [
+        {
+          "file": "index.js",
+          "caller": "pLimit",
+          "callee": "validateConcurrency"
+        },
+        {
+          "file": "index.js",
+          "caller": "limitFunction",
+          "callee": "pLimit"
+        }
+      ],
+      "queries": [
+        {
+          "id": "limit-validation",
+          "question": "How does validateConcurrency reject invalid concurrency values?",
+          "expected_file": "index.js",
+          "expected_symbol": "validateConcurrency"
+        }
+      ]
+    },
+    {
+      "name": "pathe",
+      "url": "https://github.com/unjs/pathe",
+      "commit": "bc7477a01f0bd60ada017add8142c9f9d69ccdc5",
+      "symbols": [
+        {
+          "file": "src/utils.ts",
+          "name": "resolveAlias"
+        },
+        {
+          "file": "src/utils.ts",
+          "name": "normalizeAliases"
+        },
+        {
+          "file": "src/utils.ts",
+          "name": "filename"
+        }
+      ],
+      "calls": [
+        {
+          "file": "src/utils.ts",
+          "caller": "resolveAlias",
+          "callee": "normalizeAliases"
+        },
+        {
+          "file": "src/utils.ts",
+          "caller": "resolveAlias",
+          "callee": "hasTrailingSlash"
+        }
+      ],
+      "queries": [
+        {
+          "id": "pathe-alias",
+          "question": "How does resolveAlias normalize aliases and join the matching target path?",
+          "expected_file": "src/utils.ts",
+          "expected_symbol": "resolveAlias"
+        }
+      ]
+    }
+  ]
+}
