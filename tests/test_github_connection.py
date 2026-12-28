@@ -149,3 +149,32 @@ def test_failed_requests_return_redacted_incident_and_admin_event(client, monkey
     assert any(row['reference']==incident and row['error_type']=='RuntimeError' for row in events)
     client.post('/auth/signup', json={'email':'member@example.test','password':'a-long-test-password'})
     assert client.get('/operations/status').status_code == 403
+
+
+def test_pat_connect_encrypts_validates_and_lists_private_repos(client, monkeypatch):
+    calls = []
+    def request(method, path, token='', data=None, oauth=False):
+        calls.append((method, path, token))
+        if path == 'user':
+            return {'id': 456, 'login': 'pat-owner'}
+        return [{'id': 9, 'full_name': 'pat-owner/secret', 'private': True, 'description': 'hidden'}]
+    monkeypatch.setattr(github, 'github_request', request)
+    result = client.post('/github/connect-pat', json={'token': 'github_pat_testtoken123456'})
+    assert result.json() == {'connected': True, 'login': 'pat-owner', 'method': 'pat'}
+    assert 'github_pat' not in result.text
+    status = client.get('/github/status').json()
+    assert status['connected'] and status['method'] == 'pat' and status['pat_available']
+    with storage.session_scope() as session:
+        row = session.query(github.GitHubConnectionRow).one()
+        assert row.access_token != 'github_pat_testtoken123456'
+        assert github.decrypt(row.access_token) == 'github_pat_testtoken123456'
+        assert row.refresh_token == '' and row.expires_at == 0
+    repos = client.get('/github/repositories').json()['repositories']
+    assert repos[0]['full_name'] == 'pat-owner/secret' and repos[0]['private']
+    assert calls[-1][2] == 'github_pat_testtoken123456'
+    assert client.delete('/github/connection').status_code == 200
+    assert not client.get('/github/status').json()['connected']
+
+
+def test_pat_connect_rejects_short_token(client):
+    assert client.post('/github/connect-pat', json={'token': 'short'}).status_code == 422

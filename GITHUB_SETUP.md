@@ -25,3 +25,13 @@ Disconnect removes local credentials and pending authorization states. Imported 
 Live authorization requires the registered App credentials. Mocked authorization, token rotation, cross-account rejection, private clone isolation, consent, and browser interaction are covered by tests; those checks do not establish that a real installation is configured.
 
 References: [GitHub App user authorization](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app), [token refresh](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens).
+
+## Personal access token (no GitHub App needed)
+
+Settings -> GitHub connection also accepts a fine-grained personal access token:
+create one at https://github.com/settings/personal-access-tokens/new with access to
+the private repositories you want and **Contents: Read-only**, paste it in the
+token field, and Connect. The token is validated against GitHub, encrypted with
+the same credential key, never returned to the browser, and used for repository
+listing and private clone exactly like the OAuth connection. Disconnect removes
+it; revoke it in GitHub Settings to invalidate it there.

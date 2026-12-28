@@ -101,7 +101,7 @@ async function request<T>(path: string, init?: RequestInit, timeoutMs = 115_000)
 
 export type Account = { id: string; email: string; role: "admin" | "member" | "viewer" };
 export type OperationsStatus = {database:string;ingestion_mode:string;jobs:{queued:number;running:number;succeeded:number;failed:number};events:{id:string;created_at:number;kind:string;reference:string;route:string;error_type:string}[];note:string};
-export type GitHubStatus = {configured:boolean;connected:boolean;login:string|null;install_url:string;shared_workspace:boolean};
+export type GitHubStatus = {configured:boolean;connected:boolean;login:string|null;install_url:string;method:string|null;pat_available:boolean;shared_workspace:boolean};
 export type GitHubRepository = {id:string;full_name:string;url:string;private:boolean;description:string};
 
 export type RepoGraph = { nodes: {id:string;type:string;name:string;span?:{file_path:string;line_start:number;line_end:number}}[]; edges:{id:string;source:string;target:string;type:string;span?:{file_path:string;line_start:number;line_end:number}}[] };
@@ -129,6 +129,7 @@ export const api = {
   connectGitHub:()=>request<{authorization_url:string}>('/github/connect',{method:'POST'}),
   completeGitHub:(code:string,state:string)=>request<{connected:boolean;login:string}>('/github/complete',{method:'POST',body:JSON.stringify({code,state})}),
   githubRepositories:(page=1)=>request<{repositories:GitHubRepository[];next_page:number|null}>('/github/repositories?page='+page),
+  connectGitHubPat:(token:string)=>request<{connected:boolean;login:string;method:string}>('/github/connect-pat',{method:'POST',body:JSON.stringify({token})}),
   disconnectGitHub:()=>request('/github/connection',{method:'DELETE'}),
   retryJob:(id:string)=>request<IngestionJob>(`/jobs/${id}/retry`,{method:'POST'}),
   conversations:(id:string)=>request<Conversation[]>(`/projects/${id}/conversations`),

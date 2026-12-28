@@ -11,7 +11,7 @@ import httpx
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import Integer, String, Text
+from sqlalchemy import Integer, String, Text, inspect, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from . import storage
@@ -30,6 +30,7 @@ class GitHubConnectionRow(storage.Base):
     refresh_token: Mapped[str] = mapped_column(Text, default='')
     expires_at: Mapped[int] = mapped_column(Integer, default=0)
     refresh_expires_at: Mapped[int] = mapped_column(Integer, default=0)
+    method: Mapped[str] = mapped_column(String(16), default='oauth')
 
 
 class GitHubStateRow(storage.Base):
@@ -52,12 +53,25 @@ class CompleteRequest(BaseModel):
     state: str = Field(min_length=32, max_length=128, repr=False)
 
 
+class PatRequest(BaseModel):
+    token: str = Field(min_length=20, max_length=512, repr=False)
+
+
 def cipher():
     settings = get_settings()
     try:
         return Fernet((settings.github_credentials_key or settings.ai_credentials_key).encode())
     except (ValueError, TypeError):
         raise HTTPException(503, 'GitHub credential storage is not configured.') from None
+
+
+def ensure_columns():
+    """Add columns introduced after first deploy to existing databases."""
+    columns = {c['name'] for c in inspect(storage.engine).get_columns('github_connections')} \
+        if inspect(storage.engine).has_table('github_connections') else set()
+    if columns and 'method' not in columns:
+        with storage.engine.begin() as conn:
+            conn.execute(text("ALTER TABLE github_connections ADD COLUMN method VARCHAR(16) DEFAULT 'oauth'"))
 
 
 def decrypt(value):
@@ -161,6 +175,7 @@ def repository_access(repo_url, user_id):
 @router.get('/status')
 def status(request: Request):
     user = require_user(request)
+    ensure_columns()
     ready = configured()
     try:
         cipher()
@@ -171,6 +186,7 @@ def status(request: Request):
         row = session.get(GitHubConnectionRow, user['id'])
         return {'configured': ready, 'connected': row is not None,
                 'login': row.login if row else None, 'install_url': get_settings().github_install_url,
+                'method': (row.method or 'oauth') if row else None, 'pat_available': True,
                 'shared_workspace': True}
 
 
@@ -221,11 +237,37 @@ def complete(change: CompleteRequest, request: Request):
         if row is None:
             row = GitHubConnectionRow(user_id=user['id'])
             session.add(row)
-        row.github_id, row.login = str(profile['id']), profile['login']
+        row.github_id, row.login, row.method = str(profile['id']), profile['login'], 'oauth'
         for key, value in values.items():
             setattr(row, key, value)
         session.commit()
     return {'connected': True, 'login': profile['login']}
+
+
+@router.post('/connect-pat')
+def connect_pat(change: PatRequest, request: Request):
+    """Connect with a fine-grained personal access token (Contents: read-only).
+
+    Works without a registered GitHub App. The token is validated against
+    GitHub, encrypted at rest, and never returned to the browser.
+    """
+    user = require_user(request)
+    ensure_columns()
+    token = change.token.strip()
+    profile = github_request('GET', 'user', token)
+    if not isinstance(profile, dict) or not profile.get('login'):
+        raise HTTPException(409, 'GitHub did not accept that token. Check it and try again.')
+    with storage.session_scope() as session:
+        storage.lock_writes(session)
+        row = session.get(GitHubConnectionRow, user['id'])
+        if row is None:
+            row = GitHubConnectionRow(user_id=user['id'])
+            session.add(row)
+        row.github_id, row.login, row.method = str(profile['id']), profile['login'], 'pat'
+        row.access_token = cipher().encrypt(token.encode()).decode()
+        row.refresh_token, row.expires_at, row.refresh_expires_at = '', 0, 0
+        session.commit()
+    return {'connected': True, 'login': profile['login'], 'method': 'pat'}
 
 
 @router.get('/repositories')
