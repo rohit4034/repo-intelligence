@@ -8,6 +8,9 @@
 # unset by both readers.
 services:
   web:
+    # Secret file is 0600 (owner muse); the web image's nextjs user cannot
+    # read the bind mount, so run web as root or grant an ACL for its uid.
+    user: "0:0"
     build:
       context: ./web
       dockerfile: Dockerfile

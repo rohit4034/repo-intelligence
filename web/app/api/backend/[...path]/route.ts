@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { readFileSync } from "fs";
+import { readFileSync, statSync } from "fs";
 
 export const maxDuration = 120;
 
@@ -25,11 +25,33 @@ function secretFileValue(key: string): string {
   return "";
 }
 
-const envBackendApiKey = process.env.BACKEND_API_KEY || "";
-const backendApiKey =
-  envBackendApiKey && !envBackendApiKey.includes("CHANGE_ME")
-    ? envBackendApiKey
-    : secretFileValue("BACKEND_API_KEY") || envBackendApiKey;
+// Resolve per request (mtime-cached): the deployed web container runs as
+// the unprivileged `nextjs` user while the secret file is 0600, so a
+// module-load read can silently miss it and fall back to the placeholder.
+// Re-reading lets a permission fix or key rotation apply without restart,
+// and the warning makes the failure visible instead of a bare 401.
+let cachedKey = "";
+let cachedMtimeMs = -1;
+let warnedUnreadable = false;
+function backendApiKey(): string {
+  const envKey = process.env.BACKEND_API_KEY || "";
+  if (envKey && !envKey.includes("CHANGE_ME")) return envKey;
+  try {
+    const mtimeMs = statSync("/run/secrets/repo-intelligence.env").mtimeMs;
+    if (mtimeMs !== cachedMtimeMs) {
+      cachedKey = secretFileValue("BACKEND_API_KEY");
+      cachedMtimeMs = mtimeMs;
+    }
+  } catch {
+    if (!warnedUnreadable) {
+      warnedUnreadable = true;
+      console.warn("proxy: secret file /run/secrets/repo-intelligence.env unreadable; BACKEND_API_KEY unavailable");
+    }
+    cachedKey = "";
+    cachedMtimeMs = -1;
+  }
+  return cachedKey || envKey;
+}
 
 async function proxy(request: NextRequest, context: { params: Promise<{ path: string[] }> }) {
   const params = await context.params;
@@ -53,8 +75,9 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   const headers = new Headers({ "Content-Type": "application/json" });
   const cookie = request.headers.get("cookie");
   if (cookie) headers.set("cookie", cookie);
-  if (backendApiKey) {
-    headers.set("x-repo-intelligence-key", backendApiKey);
+  const apiKey = backendApiKey();
+  if (apiKey) {
+    headers.set("x-repo-intelligence-key", apiKey);
   }
 
   const response = await fetch(target, {
