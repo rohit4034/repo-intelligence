@@ -1,9 +1,35 @@
 import { NextRequest, NextResponse } from "next/server";
+import { readFileSync } from "fs";
 
 export const maxDuration = 120;
 
-const backendBaseUrl = process.env.BACKEND_API_BASE_URL || "http://127.0.0.1:8000";
-const backendApiKey = process.env.BACKEND_API_KEY || "";
+// Dokploy env tab provides BACKEND_API_URL; older local setups used
+// BACKEND_API_BASE_URL. In compose the backend is the `backend` service,
+// never 127.0.0.1 inside the web container.
+const backendBaseUrl =
+  process.env.BACKEND_API_BASE_URL ||
+  process.env.BACKEND_API_URL ||
+  (process.env.NODE_ENV === "production" ? "http://backend:8000" : "http://127.0.0.1:8000");
+
+// Real secrets arrive as a bind-mounted file (host env_file paths are not
+// visible to Dokploy's compose runner). CHANGE_ME placeholders in the env
+// tab are treated as unset so the mounted value wins.
+function secretFileValue(key: string): string {
+  try {
+    const text = readFileSync("/run/secrets/repo-intelligence.env", "utf8");
+    for (const line of text.split("\n")) {
+      const eq = line.indexOf("=");
+      if (eq > 0 && line.slice(0, eq).trim() === key) return line.slice(eq + 1).trim();
+    }
+  } catch { /* no mounted secret file (local dev) */ }
+  return "";
+}
+
+const envBackendApiKey = process.env.BACKEND_API_KEY || "";
+const backendApiKey =
+  envBackendApiKey && !envBackendApiKey.includes("CHANGE_ME")
+    ? envBackendApiKey
+    : secretFileValue("BACKEND_API_KEY") || envBackendApiKey;
 
 async function proxy(request: NextRequest, context: { params: Promise<{ path: string[] }> }) {
   const params = await context.params;

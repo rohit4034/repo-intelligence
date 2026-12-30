@@ -40,7 +40,7 @@ class Settings(BaseSettings):
     backend_api_key: str = ""
     email_verification_enabled: bool = False
     resend_api_key: str = Field(default="", validation_alias=AliasChoices("RESEND_API_KEY", "resend_api_token"))
-    resend_from_email: str = ""
+    resend_from_email: str = "Repo Intelligence <noreply@shiptek.space>"
     public_app_url: str = "https://repo-intelligence.shiptek.space"
 
     @property
